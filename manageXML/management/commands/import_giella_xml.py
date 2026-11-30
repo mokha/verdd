@@ -92,6 +92,7 @@ def parseXML(filename, filepos):
                 continue
             for mg in e.get("mg", []):
                 l_relations = defaultdict(list)
+                td_relations = defaultdict(list)
                 for tg in mg.get("tg", []):  # translations
                     _lang = tg.attributes.get("xml:lang")
                     if _lang and _lang not in langs:
@@ -107,6 +108,22 @@ def parseXML(filename, filepos):
                         )
                         l_relations[_lang].append(r)
 
+                    for td in tg.get("td", []):  # description translations
+                        td.text = " ".join(td.text.split())  # may wrap over lines
+                        if not td.text:
+                            continue
+                        if len(td.text) > 250:  # Lexeme.lexeme max_length
+                            sys.stderr.write(
+                                "Skipped <td> over 250 characters @ %s: %s\n"
+                                % (_ll.lexeme, td.text)
+                            )
+                            continue
+                        _td = create_lexeme(td, langs[_lang], df)
+                        r, created = Relation.objects.get_or_create(
+                            lexeme_from=_ll, lexeme_to=_td, type=DESC_TRANSLATION
+                        )
+                        td_relations[_lang].append(r)
+
                 for xg in mg.get("xg", []):  # examples
                     x = xg.get("x", [])
                     if not x:
@@ -117,10 +134,14 @@ def parseXML(filename, filepos):
                     for xt in xg.get("xt", []):
                         _lang = xt.attributes.get("xml:lang")
 
-                        if _lang not in l_relations:
+                        # each <xt> takes the next <t> relation of its language;
+                        # a sense with only <td> attaches its examples to the <td>
+                        if l_relations[_lang]:
+                            _r = l_relations[_lang].pop(0)
+                        elif td_relations[_lang]:
+                            _r = td_relations[_lang][0]
+                        else:
                             continue
-
-                        _r = l_relations[_lang].pop(0)
                         re_src, created = RelationExample.objects.get_or_create(
                             relation=_r, text=x, language=gl
                         )
